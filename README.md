@@ -55,6 +55,10 @@ The test builds a synthetic archive in memory; no real library file is shipped.
 - Namespace and type names are inserted into the regular expression unescaped (they are IEC identifiers in practice).
 - Not affiliated with Beckhoff or the CODESYS Group.
 
+## More from Kutup Labs
+
+Other tools: [github.com/kutuplabs](https://github.com/kutuplabs). Turkish finance and regulation data APIs: [apify.com/kutuplabs](https://apify.com/kutuplabs).
+
 ## License
 
 MIT
