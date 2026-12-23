@@ -1,8 +1,22 @@
 # twincat-library-reader
 
+<img src="https://github.com/kutuplabs.png?size=96" width="48" alt="Kutup Labs"> **By Kutup Labs** · free and open source
+
 Reads a compiled TwinCAT 3 / CODESYS `.library` file and tells you its namespace and the function blocks it defines, so you can find where a PLC project uses a library whose source you do not have. About 50 lines, no dependencies, Node 18+.
 
 A `.library` file is a zip archive. This reader parses the zip central directory itself, takes the namespace from `projectinformations.auxiliary` and the `FUNCTION_BLOCK` names from the shared string table.
+
+## Sample output
+
+Real run against a minimal test library:
+
+```json
+{
+  "namespace": "MyLib",
+  "types": ["FB_Example", "FB_Other"],
+  "pattern": "\\bMyLib\\b|:[[:space:]]*(MyLib\\.)?(FB_Example|FB_Other)\\b"
+}
+```
 
 ## Install
 
@@ -54,6 +68,12 @@ The test builds a synthetic archive in memory; no real library file is shipped.
 - Zip support is minimal: stored and deflate entries, no zip64, no encryption. Signed or encrypted libraries will not work.
 - Namespace and type names are inserted into the regular expression unescaped (they are IEC identifiers in practice).
 - Not affiliated with Beckhoff or the CODESYS Group.
+
+## Price
+
+| Edition | Price |
+|---|---|
+| This repository (MIT) | Free |
 
 ## More from Kutup Labs
 
