@@ -1,6 +1,10 @@
 // node --test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { deflateRawSync } from 'node:zlib';
 import { readLibrary, usagePattern, isLibraryLine } from './library.mjs';
 
@@ -21,7 +25,7 @@ const table = (strings) => Buffer.concat([Buffer.from([strings.length]), ...stri
 
 test('readLibrary: Placeholder namespace and FUNCTION_BLOCK types; the next record index byte does not leak into a name', () => {
   const lib = readLibrary(zip({ 'projectinformations.auxiliary': '<Placeholder>MyLib</Placeholder>', '__shared_data_storage_string_table__.auxiliary': table(['FUNCTION_BLOCK FB_Example', 'VAR_INPUT', 'FUNCTION_BLOCK FB_Other']) }));
-  assert.deepEqual(lib, { namespace: 'MyLib', types: ['FB_Example', 'FB_Other'] });
+  assert.deepEqual(lib, { namespace: 'MyLib', types: ['FB_Example', 'FB_Other'], compiled: false });
 });
 
 test('usage line: namespace, or an FB type after ":" counts; an instance with the same name does not', () => {
@@ -32,4 +36,45 @@ test('usage line: namespace, or an FB type after ":" counts; an instance with th
   assert.equal(isLibraryLine(lib, 'FB_Example(Input:= x);'), false);
   assert.match(usagePattern(lib), /MyLib/);
   assert.equal(usagePattern({ namespace: null, types: [] }), null);
+});
+
+const STRINGS = '__shared_data_storage_string_table__.auxiliary';
+const TOP = '829a18f2-c514-4f6e-9634-1df173429203';
+const INFO = '11c0fc3a-9bcf-4dd8-ac38-efb93363e521.object';
+const bytes = (...v) => Buffer.from([...Array(20).fill(0), ...v]);
+
+test('a declaration may start with pragmas, comments and modifiers', () => {
+  const decls = ["{attribute 'no_explicit_call' := 'x'}\nFUNCTION_BLOCK FB_A EXTENDS FB_Z", '(* note *)\nFUNCTION_BLOCK ABSTRACT FB_B', '// FUNCTION_BLOCK FB_No', 'FUNCTION_BLOCK INTERNAL FB_C'];
+  assert.deepEqual(readLibrary(zip({ [STRINGS]: table(decls) })).types, ['FB_A', 'FB_B', 'FB_C']);
+});
+
+test('namespace: binary project record, and DefaultNamespace wins over Placeholder and Title', () => {
+  const strings = table(['Title', 'My Library', 'DefaultNamespace', 'MyNs']);
+  assert.equal(readLibrary(zip({ [STRINGS]: strings, [INFO]: bytes(0, 0x0e, 1, 2, 0x0e, 3) })).namespace, 'MyNs');
+  const xml = '<Title>T</Title><DefaultNamespace>Real</DefaultNamespace><Placeholder>Other</Placeholder>';
+  assert.equal(readLibrary(zip({ [STRINGS]: strings, 'projectinformations.auxiliary': xml })).namespace, 'Real');
+  assert.equal(readLibrary(zip({ [STRINGS]: strings, 'projectinformations.auxiliary': '<Placeholder>Two Words</Placeholder>' })).namespace, null);
+});
+
+test('compiled library: top-level names from .meta records, without folders and methods', () => {
+  const lib = readLibrary(zip({
+    [STRINGS]: table(['', TOP, 'FB_Motor', 'Folder', 'Reset', '738bea1e-99bb-4f04-90bb-a7a567e74e3a']), '__languagemodel.auxiliary': 'x',
+    'a.meta': bytes(9, 9, 9, 9, 2, 1, 0x80, 6, 9, 1), 'b.meta': bytes(9, 9, 9, 9, 3, 0, 0, 0, 5), 'c.meta': bytes(9, 9, 9, 9, 4, 0, 0, 0, 9),
+  }));
+  assert.deepEqual(lib, { namespace: null, types: ['FB_Motor'], compiled: true });
+});
+
+test('a file it cannot read is an error, not an empty result', () => {
+  assert.throws(() => readLibrary(Buffer.concat([Buffer.from('2389ed3314bd934b8da95d9108c53235', 'hex'), Buffer.alloc(64)])), /protected/);
+  assert.throws(() => readLibrary(Buffer.from('version https://git-lfs.github.com/spec/v1')), /not a \.library/);
+  assert.throws(() => readLibrary(zip({ 'a.meta': 'x' })), /unsupported/);
+});
+
+test('CLI: --pattern prints the bare pattern; an unreadable file exits 1 with one line', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lib reader ')), ok = join(dir, 'ok.library'), bad = join(dir, 'bad.library');
+  writeFileSync(ok, zip({ [STRINGS]: table(['FUNCTION_BLOCK FB_A']) })); writeFileSync(bad, 'nope');
+  const run = (...a) => spawnSync(process.execPath, ['library.mjs', ...a], { encoding: 'utf8', cwd: import.meta.dirname ?? '.' });
+  assert.equal(run('--pattern', ok).stdout.trim(), ':[[:space:]]*(FB_A)\\b');
+  const r = run(bad);
+  assert.equal(r.status, 1); assert.equal(r.stderr.trim().split('\n').length, 1);
 });

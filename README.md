@@ -2,43 +2,54 @@
 
 <img src="https://github.com/kutuplabs.png?size=96" width="48" alt="Kutup Labs"> **By Kutup Labs** · free and open source
 
-Reads a compiled TwinCAT 3 / CODESYS `.library` file and tells you its namespace and the function blocks it defines, so you can find where a PLC project uses a library whose source you do not have. About 50 lines, no dependencies, Node 18+.
+Reads a TwinCAT 3 / CODESYS library file (`.library` or `.compiled-library`) and tells you its namespace and the names it defines, so you can find where a PLC project uses a library whose source you do not have. One file, no dependencies, Node 18+.
 
-A `.library` file is a zip archive. This reader parses the zip central directory itself, takes the namespace from `projectinformations.auxiliary` and the `FUNCTION_BLOCK` names from the shared string table.
+The file is a zip archive. This reader parses the zip central directory itself, takes the namespace from the project information, and the names from the declarations (`.library`) or the object records (`.compiled-library`).
 
 ## Sample output
 
-Real run against a minimal test library:
+Real run on Beckhoff's `tc2_standard.compiled-library` (list shortened here):
 
 ```json
 {
-  "namespace": "MyLib",
-  "types": ["FB_Example", "FB_Other"],
-  "pattern": "\\bMyLib\\b|:[[:space:]]*(MyLib\\.)?(FB_Example|FB_Other)\\b"
+  "namespace": "Tc2_Standard",
+  "types": ["Global_Version", "R_TRIG", "F_TRIG", "TP", "TON", "TOF", "CTU", "..."],
+  "compiled": true,
+  "pattern": "\\bTc2_Standard\\b|:[[:space:]]*(Tc2_Standard\\.)?(Global_Version|R_TRIG|...)\\b"
 }
 ```
 
+- `.library`: `types` are the function blocks.
+- `.compiled-library`: `types` are all top-level names (function blocks, functions, data types, variable lists). Which of them are function blocks is not stored in readable form.
+
 ## Install
 
-Copy `library.mjs` into your project.
+Copy `library.mjs` into your project, or:
+
+```
+git clone https://github.com/kutuplabs/twincat-library-reader
+```
 
 ## Usage
-
-Command line:
 
 ```
 node library.mjs MyLib.library
 ```
 
-```json
-{
-  "namespace": "MyLib",
-  "types": ["FB_Example", "FB_Other"],
-  "pattern": "\\bMyLib\\b|:[[:space:]]*(MyLib\\.)?(FB_Example|FB_Other)\\b"
-}
+To search PLC sources, let `--pattern` print the bare pattern (the one inside the JSON has doubled backslashes). In Git Bash, Linux or macOS:
+
+```
+git grep -niE "$(node library.mjs --pattern MyLib.library)"
 ```
 
-Then search the PLC sources: `git grep -nE '<pattern>'`.
+In PowerShell:
+
+```
+$p = node library.mjs --pattern MyLib.library
+git grep -niE $p
+```
+
+If the file cannot be read, it prints the reason and exits with code 1.
 
 API:
 
@@ -46,7 +57,7 @@ API:
 import { readFileSync } from 'node:fs';
 import { readLibrary, usagePattern, isLibraryLine } from './library.mjs';
 
-const lib = readLibrary(readFileSync('MyLib.library')); // { namespace, types }
+const lib = readLibrary(readFileSync('MyLib.library')); // { namespace, types, compiled }; throws if unreadable
 usagePattern(lib);                                      // POSIX ERE for grep -E, or null
 isLibraryLine(lib, 'fbA : MyLib.FB_Example;');          // true
 ```
@@ -63,9 +74,11 @@ The test builds a synthetic archive in memory; no real library file is shipped.
 
 ## Limits
 
-- The file layout was inferred from a small number of compiled libraries, not from a published specification. Other TwinCAT/CODESYS versions may store things differently; then you get `namespace: null` or an empty `types` list rather than an error.
-- Only `FUNCTION_BLOCK` names are extracted. Functions, structs, enums, interfaces and methods are not.
-- Zip support is minimal: stored and deflate entries, no zip64, no encryption. Signed or encrypted libraries will not work.
+- The file layout is not published. It was worked out from real files and checked against 52 public library files (TwinCAT 3 and CODESYS 3.5): 31 were read, 21 were refused with a reason (18 protected, 3 in an older format). Other versions may differ.
+- Protected libraries (saved encrypted) cannot be read. Neither can old CODESYS files without a shared string table.
+- Only an instance declared directly as `name : Type` or a namespace-qualified name is found. A bare function call, `EXTENDS`, `ARRAY ... OF` and `POINTER TO` are not.
+- If the library has no valid identifier as its namespace, `namespace` is `null` and only the names are searched.
+- Zip support is minimal: stored and deflate entries, no zip64, no encryption.
 - Namespace and type names are inserted into the regular expression unescaped (they are IEC identifiers in practice).
 - Not affiliated with Beckhoff or the CODESYS Group.
 
