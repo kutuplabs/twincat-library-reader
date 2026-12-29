@@ -2,9 +2,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { deflateRawSync } from 'node:zlib';
 import { readLibrary, usagePattern, isLibraryLine } from './library.mjs';
 
@@ -77,4 +78,11 @@ test('CLI: --pattern prints the bare pattern; an unreadable file exits 1 with on
   assert.equal(run('--pattern', ok).stdout.trim(), ':[[:space:]]*(FB_A)\\b');
   const r = run(bad);
   assert.equal(r.status, 1); assert.equal(r.stderr.trim().split('\n').length, 1);
+});
+
+test('CLI runs through a linked folder', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'linked ')), lib = join(dir, 'a.library');
+  writeFileSync(lib, zip({ [STRINGS]: table(['FUNCTION_BLOCK FB_A']) }));
+  symlinkSync(fileURLToPath(new URL('.', import.meta.url)), join(dir, 'pkg'), 'junction');
+  assert.match(spawnSync(process.execPath, [join(dir, 'pkg', 'library.mjs'), lib], { encoding: 'utf8' }).stdout, /FB_A/);
 });

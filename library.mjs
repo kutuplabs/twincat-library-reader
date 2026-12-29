@@ -1,9 +1,8 @@
 // Reads the namespace and type names of a TwinCAT/CODESYS library (.library, .compiled-library = zip)
 // whose source you do not have, and builds a grep pattern that finds where PLC code uses it.
 import { inflateRawSync } from 'node:zlib';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import path from 'node:path';
 
 // name -> content from the zip central directory (stored/deflate only).
 export const readZip = (buf) => {
@@ -97,7 +96,8 @@ export const isLibraryLine = ({ namespace, types }, line) => (namespace && new R
   || (types.length > 0 && new RegExp(`:\\s*${namespace ? `(${namespace}\\.)?` : ''}(${types.join('|')})\\b`, 'i').test(line));
 
 // CLI: node library.mjs [--pattern] <file.library>
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// realpath: npm installs a local folder as a link, so argv[1] and import.meta.url can name the same file differently.
+if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   const args = process.argv.slice(2), file = args.find((a) => a !== '--pattern');
   if (!file) { console.error('usage: node library.mjs [--pattern] <file.library>'); process.exit(2); }
   try {
