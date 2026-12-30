@@ -1,11 +1,37 @@
 {
   "name": "twincat-library-reader",
   "version": "0.1.2",
-  "description": "Read the namespace and function block names out of a TwinCAT/CODESYS .library or .compiled-library file, with no dependencies",
+  "description": "Read the namespace and type names out of a TwinCAT 3 / CODESYS .library or .compiled-library file, and get a grep pattern that finds where PLC code uses it",
   "type": "module",
   "license": "MIT",
   "main": "library.mjs",
-  "files": ["library.mjs"],
-  "engines": { "node": ">=18" },
-  "scripts": { "test": "node --test" }
+  "files": [
+    "library.mjs"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "bin": {
+    "twincat-library-reader": "library.mjs"
+  },
+  "keywords": [
+    "twincat",
+    "twincat3",
+    "codesys",
+    "beckhoff",
+    "plc",
+    "iec-61131-3",
+    "structured-text",
+    "compiled-library"
+  ],
+  "author": "Kutup Labs",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kutuplabs/twincat-library-reader.git"
+  },
+  "homepage": "https://github.com/kutuplabs/twincat-library-reader#readme",
+  "bugs": "https://github.com/kutuplabs/twincat-library-reader/issues"
 }

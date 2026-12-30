@@ -24,28 +24,30 @@ Real run on Beckhoff's `tc2_standard.compiled-library` (list shortened here):
 
 ## Install
 
-Copy `library.mjs` into your project, or:
+Nothing to install for a single look:
 
 ```
-git clone https://github.com/kutuplabs/twincat-library-reader
+npx twincat-library-reader MyLib.library
 ```
+
+To use it from code: `npm install twincat-library-reader`. It is one file, so copying `library.mjs` into your project works too.
 
 ## Usage
 
 ```
-node library.mjs MyLib.library
+npx twincat-library-reader MyLib.library
 ```
 
 To search PLC sources, let `--pattern` print the bare pattern (the one inside the JSON has doubled backslashes). In Git Bash, Linux or macOS:
 
 ```
-git grep -niE "$(node library.mjs --pattern MyLib.library)"
+git grep -niE "$(npx twincat-library-reader --pattern MyLib.library)"
 ```
 
 In PowerShell:
 
 ```
-$p = node library.mjs --pattern MyLib.library
+$p = npx twincat-library-reader --pattern MyLib.library
 git grep -niE $p
 ```
 
@@ -55,7 +57,7 @@ API:
 
 ```js
 import { readFileSync } from 'node:fs';
-import { readLibrary, usagePattern, isLibraryLine } from './library.mjs';
+import { readLibrary, usagePattern, isLibraryLine } from 'twincat-library-reader';
 
 const lib = readLibrary(readFileSync('MyLib.library')); // { namespace, types, compiled }; throws if unreadable
 usagePattern(lib);                                      // POSIX ERE for grep -E, or null

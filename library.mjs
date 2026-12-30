@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 // Reads the namespace and type names of a TwinCAT/CODESYS library (.library, .compiled-library = zip)
 // whose source you do not have, and builds a grep pattern that finds where PLC code uses it.
 import { inflateRawSync } from 'node:zlib';
