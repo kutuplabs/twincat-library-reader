@@ -83,11 +83,12 @@ export const readLibrary = (buf) => {
 };
 
 // Usage site = namespace qualification, or an instance declaration with an FB type (`name : [Namespace.]Type`).
-// An instance name alone does not count. POSIX ERE, for `grep -E` / `git grep -E`.
+// An instance name alone does not count. POSIX ERE, for `grep -E` / `git grep -E`. No `\b`: git on macOS does not know it.
+const BEFORE = '(^|[^[:alnum:]_])', AFTER = '([^[:alnum:]_]|$)';
 export const usagePattern = ({ namespace, types }) => {
   const p = [];
-  if (namespace) p.push(`\\b${namespace}\\b`);
-  if (types.length) p.push(`:[[:space:]]*${namespace ? `(${namespace}\\.)?` : ''}(${types.join('|')})\\b`);
+  if (namespace) p.push(`${BEFORE}${namespace}${AFTER}`);
+  if (types.length) p.push(`:[[:space:]]*${namespace ? `(${namespace}\\.)?` : ''}(${types.join('|')})${AFTER}`);
   return p.length ? p.join('|') : null;
 };
 // Does a line mention the library's namespace or one of its FB types (independent check, case-insensitive)?

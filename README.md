@@ -15,7 +15,7 @@ Real run on Beckhoff's `tc2_standard.compiled-library` (list shortened here):
   "namespace": "Tc2_Standard",
   "types": ["Global_Version", "R_TRIG", "F_TRIG", "TP", "TON", "TOF", "CTU", "..."],
   "compiled": true,
-  "pattern": "\\bTc2_Standard\\b|:[[:space:]]*(Tc2_Standard\\.)?(Global_Version|R_TRIG|...)\\b"
+  "pattern": "(^|[^[:alnum:]_])Tc2_Standard([^[:alnum:]_]|$)|:[[:space:]]*(Tc2_Standard\\.)?(Global_Version|R_TRIG|...)([^[:alnum:]_]|$)"
 }
 ```
 

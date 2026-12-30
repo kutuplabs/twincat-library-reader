@@ -75,7 +75,7 @@ test('CLI: --pattern prints the bare pattern; an unreadable file exits 1 with on
   const dir = mkdtempSync(join(tmpdir(), 'lib reader ')), ok = join(dir, 'ok.library'), bad = join(dir, 'bad.library');
   writeFileSync(ok, zip({ [STRINGS]: table(['FUNCTION_BLOCK FB_A']) })); writeFileSync(bad, 'nope');
   const run = (...a) => spawnSync(process.execPath, ['library.mjs', ...a], { encoding: 'utf8', cwd: import.meta.dirname ?? '.' });
-  assert.equal(run('--pattern', ok).stdout.trim(), ':[[:space:]]*(FB_A)\\b');
+  assert.equal(run('--pattern', ok).stdout.trim(), ':[[:space:]]*(FB_A)([^[:alnum:]_]|$)');
   const r = run(bad);
   assert.equal(r.status, 1); assert.equal(r.stderr.trim().split('\n').length, 1);
 });
