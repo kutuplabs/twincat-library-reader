@@ -86,3 +86,10 @@ test('CLI runs through a linked folder', () => {
   symlinkSync(fileURLToPath(new URL('.', import.meta.url)), join(dir, 'pkg'), 'junction');
   assert.match(spawnSync(process.execPath, [join(dir, 'pkg', 'library.mjs'), lib], { encoding: 'utf8' }).stdout, /FB_A/);
 });
+
+test('CLI: help and version answer, a mistyped option or a second file is refused', () => {
+  const run = (...a) => spawnSync(process.execPath, [fileURLToPath(new URL('./library.mjs', import.meta.url)), ...a], { encoding: 'utf8' });
+  for (const a of ['--help', '-h']) { assert.equal(run(a).status, 0); assert.match(run(a).stdout, /^usage: twincat-library-reader/); }
+  assert.match(run('--version').stdout, /^\d+\.\d+\.\d+\n$/);
+  for (const a of [[], ['--patern', 'a.library'], ['a.library', 'b.library']]) { assert.equal(run(...a).status, 2); assert.match(run(...a).stderr, /usage:/); }
+});

@@ -97,11 +97,15 @@ export const usagePattern = ({ namespace, types }) => {
 export const isLibraryLine = ({ namespace, types }, line) => (namespace && new RegExp(`\\b${namespace}\\b`, 'i').test(line))
   || (types.length > 0 && new RegExp(`:\\s*${namespace ? `(${namespace}\\.)?` : ''}(${types.join('|')})\\b`, 'i').test(line));
 
-// CLI: node library.mjs [--pattern] <file.library>
+// CLI: twincat-library-reader [--pattern] <file.library>
 // realpath: npm installs a local folder as a link, so argv[1] and import.meta.url can name the same file differently.
 if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
-  const args = process.argv.slice(2), file = args.find((a) => a !== '--pattern');
-  if (!file) { console.error('usage: node library.mjs [--pattern] <file.library>'); process.exit(2); }
+  const args = process.argv.slice(2), files = args.filter((a) => !a.startsWith('-')), file = files[0];
+  const usage = 'usage: twincat-library-reader [--pattern] <file.library>\n  --pattern  print only the grep pattern\n  also: --help, --version';
+  if (args.includes('--help') || args.includes('-h')) { console.log(usage); process.exit(0); }
+  if (args.includes('--version') || args.includes('-v')) { console.log(JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version); process.exit(0); }
+  const unknown = args.find((a) => a.startsWith('-') && a !== '--pattern');
+  if (unknown || files.length !== 1) { console.error(`${unknown ? `unknown option: ${unknown}\n` : files.length ? 'one file at a time\n' : ''}${usage}`); process.exit(2); }
   try {
     const lib = readLibrary(readFileSync(file)), pattern = usagePattern(lib);
     if (!pattern) throw new Error('no namespace and no names found');
