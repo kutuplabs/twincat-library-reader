@@ -6,6 +6,8 @@ Reads a TwinCAT 3 / CODESYS library file (`.library` or `.compiled-library`) and
 
 The file is a zip archive. This reader parses the zip central directory itself, takes the namespace from the project information, and the names from the declarations (`.library`) or the object records (`.compiled-library`).
 
+Checked on 24 public TwinCAT projects that carry the library files they use: the pattern marks all 4,407 lines that use one of them, plus 287 lines that do not (mostly comments and text). Version 0.1.2 marked 1,494 of the 4,407, because it looked only for `name : Type` and the namespace.
+
 ## Sample output
 
 Real run on Beckhoff's `tc2_standard.compiled-library` (list shortened here):
@@ -14,12 +16,13 @@ Real run on Beckhoff's `tc2_standard.compiled-library` (list shortened here):
 {
   "namespace": "Tc2_Standard",
   "types": ["Global_Version", "R_TRIG", "F_TRIG", "TP", "TON", "TOF", "CTU", "..."],
+  "other": [],
   "compiled": true,
-  "pattern": "(^|[^[:alnum:]_])Tc2_Standard([^[:alnum:]_]|$)|:[[:space:]]*(Tc2_Standard\\.)?(Global_Version|R_TRIG|...)([^[:alnum:]_]|$)"
+  "pattern": "(^|[^[:alnum:]_])Tc2_Standard([^[:alnum:]_]|$)|..."
 }
 ```
 
-- `.library`: `types` are the function blocks.
+- `.library`: `types` are the function blocks, `other` the functions, programs, interfaces and data types.
 - `.compiled-library`: `types` are all top-level names (function blocks, functions, data types, variable lists). Which of them are function blocks is not stored in readable form.
 
 ## Install
@@ -57,12 +60,18 @@ API:
 import { readFileSync } from 'node:fs';
 import { readLibrary, usagePattern, isLibraryLine } from './library.mjs';
 
-const lib = readLibrary(readFileSync('MyLib.library')); // { namespace, types, compiled }; throws if unreadable
+const lib = readLibrary(readFileSync('MyLib.library')); // { namespace, types, other, compiled }; throws if unreadable
 usagePattern(lib);                                      // POSIX ERE for grep -E, or null
 isLibraryLine(lib, 'fbA : MyLib.FB_Example;');          // true
 ```
 
-A usage site is a namespace-qualified reference, or an instance declaration `name : [Namespace.]Type`. An instance that merely shares a name with a function block type is not counted.
+A usage site is one of:
+
+- a namespace-qualified name: `MyLib.Anything`
+- a type: `x : Type`, `ARRAY [..] OF Type`, `POINTER TO Type`, `REFERENCE TO Type`, `EXTENDS Type`, `IMPLEMENTS Type`, `SIZEOF(Type)`
+- a direct use: `Function(...)`, `Enum.Value`, `TYPE#...`
+
+A name after a dot (`obj.Reset(`) or before `:=` is not counted. In a `.library`, an instance that merely shares a name with a function block is not counted either; in a `.compiled-library` it is, because function blocks cannot be told apart there.
 
 ## Test
 
@@ -76,7 +85,9 @@ The test builds a synthetic archive in memory; no real library file is shipped.
 
 - The file layout is not published. It was worked out from real files and checked against 52 public library files (TwinCAT 3 and CODESYS 3.5): 31 were read, 21 were refused with a reason (18 protected, 3 in an older format). Other versions may differ.
 - Protected libraries (saved encrypted) cannot be read. Neither can old CODESYS files without a shared string table.
-- Only an instance declared directly as `name : Type` or a namespace-qualified name is found. A bare function call, `EXTENDS`, `ARRAY ... OF` and `POINTER TO` are not.
+- The search works line by line and does not parse the code: a name inside a comment or a string can be marked, and a declaration split over two lines (`ARRAY [..] OF` / `Type`) is missed.
+- If your own project defines a function or type with the same name as one in the library, its lines are marked too.
+- Variable lists of a `.library` are found only with the namespace in front.
 - If the library has no valid identifier as its namespace, `namespace` is `null` and only the names are searched.
 - Zip support is minimal: stored and deflate entries, no zip64, no encryption.
 - Namespace and type names are inserted into the regular expression unescaped (they are IEC identifiers in practice).
