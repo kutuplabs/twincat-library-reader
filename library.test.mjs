@@ -26,7 +26,7 @@ const table = (strings) => Buffer.concat([Buffer.from([strings.length]), ...stri
 
 test('readLibrary: Placeholder namespace and FUNCTION_BLOCK types; the next record index byte does not leak into a name', () => {
   const lib = readLibrary(zip({ 'projectinformations.auxiliary': '<Placeholder>MyLib</Placeholder>', '__shared_data_storage_string_table__.auxiliary': table(['FUNCTION_BLOCK FB_Example', 'VAR_INPUT', 'FUNCTION_BLOCK FB_Other']) }));
-  assert.deepEqual(lib, { namespace: 'MyLib', types: ['FB_Example', 'FB_Other'], compiled: false });
+  assert.deepEqual(lib, { namespace: 'MyLib', types: ['FB_Example', 'FB_Other'], other: [], compiled: false });
 });
 
 test('usage line: namespace, or an FB type after ":" counts; an instance with the same name does not', () => {
@@ -37,6 +37,25 @@ test('usage line: namespace, or an FB type after ":" counts; an instance with th
   assert.equal(isLibraryLine(lib, 'FB_Example(Input:= x);'), false);
   assert.match(usagePattern(lib), /MyLib/);
   assert.equal(usagePattern({ namespace: null, types: [] }), null);
+});
+
+test('usage line: every position a type can stand in, and direct calls', () => {
+  const lib = { namespace: 'MyLib', types: ['FB_Example'], other: ['F_Scale', 'E_Mode', 'I_Axis'], compiled: false };
+  for (const line of ['a : ARRAY [1..4] OF FB_Example;', 'p : POINTER TO FB_Example;', 'r : reference to MyLib.FB_Example;', 'FUNCTION_BLOCK FB_Mine EXTENDS FB_Example',
+    'FUNCTION_BLOCK FB_Mine IMPLEMENTS I_Other, I_Axis', 'x := F_Scale(y);', 'x:=F_Scale (y);', 'e := E_Mode.Auto;', 'e := E_Mode#Auto;', 'F_Scale(y);', 'n := SIZEOF(FB_Example);']) assert.equal(isLibraryLine(lib, line), true, line);
+  for (const line of ['FB_Example(Input := x);', 'obj.F_Scale(y);', 'My_F_Scale(y);', 'F_Scale := 3;', 'CASE x OF', 'TO_STRING(x);']) assert.equal(isLibraryLine(lib, line), false, line);
+});
+
+test('compiled library: a function call counts, because all its names are in types', () => {
+  const lib = { namespace: 'Tc2_Standard', types: ['LEN', 'TON'], other: [], compiled: true };
+  assert.equal(isLibraryLine(lib, 'n := LEN(s);'), true);
+  assert.equal(isLibraryLine(lib, 'Write(LEN := 4);'), false);
+});
+
+test('.library: functions, programs, interfaces and data types are in other; prose is not', () => {
+  const decls = ['FUNCTION_BLOCK FB_A', 'FUNCTION F_A : BOOL', "{attribute 'x'}\nFUNCTION INTERNAL F_B\nVAR_INPUT", 'TYPE E_A :\n(a, b);', 'TYPE ST_B EXTENDS ST_A :', 'INTERFACE I_A EXTENDS I_B', 'PROGRAM P_A', 'Function for scaling', 'Function Block', 'Type of axis'];
+  const lib = readLibrary(zip({ [STRINGS]: table(decls) }));
+  assert.deepEqual([lib.types, lib.other], [['FB_A'], ['F_A', 'F_B', 'E_A', 'ST_B', 'I_A', 'P_A']]);
 });
 
 const STRINGS = '__shared_data_storage_string_table__.auxiliary';
@@ -62,7 +81,7 @@ test('compiled library: top-level names from .meta records, without folders and 
     [STRINGS]: table(['', TOP, 'FB_Motor', 'Folder', 'Reset', '738bea1e-99bb-4f04-90bb-a7a567e74e3a']), '__languagemodel.auxiliary': 'x',
     'a.meta': bytes(9, 9, 9, 9, 2, 1, 0x80, 6, 9, 1), 'b.meta': bytes(9, 9, 9, 9, 3, 0, 0, 0, 5), 'c.meta': bytes(9, 9, 9, 9, 4, 0, 0, 0, 9),
   }));
-  assert.deepEqual(lib, { namespace: null, types: ['FB_Motor'], compiled: true });
+  assert.deepEqual(lib, { namespace: null, types: ['FB_Motor'], other: [], compiled: true });
 });
 
 test('a file it cannot read is an error, not an empty result', () => {
@@ -75,7 +94,7 @@ test('CLI: --pattern prints the bare pattern; an unreadable file exits 1 with on
   const dir = mkdtempSync(join(tmpdir(), 'lib reader ')), ok = join(dir, 'ok.library'), bad = join(dir, 'bad.library');
   writeFileSync(ok, zip({ [STRINGS]: table(['FUNCTION_BLOCK FB_A']) })); writeFileSync(bad, 'nope');
   const run = (...a) => spawnSync(process.execPath, ['library.mjs', ...a], { encoding: 'utf8', cwd: import.meta.dirname ?? '.' });
-  assert.equal(run('--pattern', ok).stdout.trim(), ':[[:space:]]*(FB_A)([^[:alnum:]_]|$)');
+  assert.equal(run('--pattern', ok).stdout.trim(), usagePattern({ namespace: null, types: ['FB_A'] }));
   const r = run(bad);
   assert.equal(r.status, 1); assert.equal(r.stderr.trim().split('\n').length, 1);
 });

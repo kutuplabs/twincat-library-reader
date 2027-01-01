@@ -36,7 +36,10 @@ const TOP_LEVEL = '829a18f2-c514-4f6e-9634-1df173429203'; // marks blocks, funct
 const PROTECTED = Buffer.from('2389ed3314bd934b8da95d9108c53235', 'hex');
 const IDENT = /^[A-Za-z_]\w*$/;
 // A declaration may start with pragmas and comments: `{attribute '...'}`, `(* ... *)`, `// ...`.
-const BLOCK = /^(?:\s|\{[^}]*\}|\(\*[\s\S]*?\*\)|\/\/[^\n]*\n)*FUNCTION_BLOCK\s+(?:(?:PUBLIC|INTERNAL|ABSTRACT|FINAL)\s+)*([A-Za-z_]\w*)/i;
+const LEAD = String.raw`^(?:\s|\{[^}]*\}|\(\*[\s\S]*?\*\)|\/\/[^\n]*\n)*`, MOD = String.raw`\s+(?:(?:PUBLIC|INTERNAL|ABSTRACT|FINAL)\s+)*([A-Za-z_]\w*)`;
+const BLOCK = new RegExp(`${LEAD}FUNCTION_BLOCK${MOD}`, 'i');
+// Functions, programs, interfaces and data types. What follows the name keeps prose such as "Function for ..." out.
+const OTHER = new RegExp(`${LEAD}(?:(?:FUNCTION|PROGRAM|INTERFACE)${MOD}(?=[ \\t]*(?:[:\\r\\n({/]|EXTENDS\\b|$))|TYPE${MOD}(?=\\s*(?::|EXTENDS\\b)))`, 'i');
 
 // varint count, then per record (varint index, varint length, bytes). index -> string.
 const stringTable = (b) => {
@@ -67,8 +70,9 @@ const objectNames = (z, strings) => {
   return out;
 };
 
-// -> { namespace, types, compiled }. `types` are the function blocks; in a compiled file they are all
-// top-level names, because which of them are function blocks is not stored in readable form.
+// -> { namespace, types, other, compiled }. `types` are the function blocks and `other` the functions, programs,
+// interfaces and data types. In a compiled file `types` are all top-level names and `other` is empty, because
+// which of them are function blocks is not stored in readable form.
 export const readLibrary = (buf) => {
   if (buf.subarray(0, 16).equals(PROTECTED)) throw new Error('this library is saved in the protected (encrypted) format and cannot be read');
   const z = readZip(buf);
@@ -76,26 +80,36 @@ export const readLibrary = (buf) => {
   if (!z.has(STRINGS)) throw new Error('unsupported library format (no shared string table; written by an old CODESYS version?)');
   const strings = stringTable(z.get(STRINGS)), compiled = z.has('__languagemodel.auxiliary');
   const names = compiled ? objectNames(z, strings) : [...strings.values()].map((s) => s.match(BLOCK)?.[1]);
+  const unique = (a) => [...new Set(a.filter((n) => IDENT.test(n ?? '')))], types = unique(names);
+  const other = compiled ? [] : unique([...strings.values()].map((s) => { const m = s.match(OTHER); return m?.[1] ?? m?.[2]; })).filter((n) => !types.includes(n) && !/^block$/i.test(n));
   return {
     namespace: ['DefaultNamespace', 'Placeholder', 'Title'].map((n) => property(z, strings, n)).find((n) => IDENT.test(n ?? '')) ?? null,
-    types: [...new Set(names.filter((n) => IDENT.test(n ?? '')))],
+    types,
+    other,
     compiled,
   };
 };
 
-// Usage site = namespace qualification, or an instance declaration with an FB type (`name : [Namespace.]Type`).
-// An instance name alone does not count. POSIX ERE, for `grep -E` / `git grep -E`. No `\b`: git on macOS does not know it.
-const BEFORE = '(^|[^[:alnum:]_])', AFTER = '([^[:alnum:]_]|$)';
-export const usagePattern = ({ namespace, types }) => {
-  const p = [];
+// Usage site = one of
+//   MyLib.Anything                        namespace qualification
+//   x : Type, OF Type, POINTER TO Type, REFERENCE TO Type, EXTENDS Type, IMPLEMENTS I_A, Type, SIZEOF(Type)
+//   Function(...), Enum.Value, TYPE#...   a name used directly; not for names known to be function blocks,
+//                                         because there it is an instance that shares the name
+// POSIX ERE, for `grep -iE` / `git grep -iE`. No `\b`: git on macOS does not know it.
+const BEFORE = '(^|[^[:alnum:]_])', AFTER = '([^[:alnum:]_]|$)', SPACE = '[[:space:]]';
+const TYPE_POSITION = `(:|${BEFORE}(OF|(POINTER|REFERENCE)${SPACE}+TO|EXTENDS|IMPLEMENTS)${SPACE}|${BEFORE}(EXTENDS|IMPLEMENTS)${SPACE}[^:;]*,|${BEFORE}SIZEOF${SPACE}*\\()${SPACE}*`;
+export const usagePattern = ({ namespace, types, other = [], compiled = false }) => {
+  const p = [], all = [...types, ...other], direct = compiled ? types : other;
   if (namespace) p.push(`${BEFORE}${namespace}${AFTER}`);
-  if (types.length) p.push(`:[[:space:]]*${namespace ? `(${namespace}\\.)?` : ''}(${types.join('|')})${AFTER}`);
+  if (all.length) p.push(`${TYPE_POSITION}${namespace ? `(${namespace}\\.)?` : ''}(${all.join('|')})${AFTER}`);
+  if (direct.length) p.push(`(^|[^[:alnum:]_.])(${direct.join('|')})${SPACE}*[(.#]`);
   return p.length ? p.join('|') : null;
 };
-// Does a line mention the library's namespace or one of its FB types (independent check, case-insensitive)?
-// An instance may be named like an FB type (`FB_Example : Other_Type`); a type counts only after ':'.
-export const isLibraryLine = ({ namespace, types }, line) => (namespace && new RegExp(`\\b${namespace}\\b`, 'i').test(line))
-  || (types.length > 0 && new RegExp(`:\\s*${namespace ? `(${namespace}\\.)?` : ''}(${types.join('|')})\\b`, 'i').test(line));
+// The same test for one line of code, in JavaScript (case-insensitive).
+export const isLibraryLine = (lib, line) => {
+  const p = usagePattern(lib);
+  return p !== null && new RegExp(p.replaceAll('[:alnum:]', 'A-Za-z0-9').replaceAll('[:space:]', '\\s'), 'i').test(line);
+};
 
 // CLI: twincat-library-reader [--pattern] <file.library>
 // realpath: npm installs a local folder as a link, so argv[1] and import.meta.url can name the same file differently.
