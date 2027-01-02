@@ -12,6 +12,8 @@ Checked on 24 public TwinCAT projects that carry the library files they use: the
 
 The declarations were compared with the source files that lie next to 32 public `.library` files: 2,304 are identical, 102 differ (in the four I opened, the library was built from another version of the source), and 1,514 have no source there to compare with.
 
+Inherited members were compared with the source files of public projects: for 51 blocks and interfaces that extend another one, `--show` lists all 323 inherited methods and properties. Version 0.2.0 left out 311 of them.
+
 ## Sample output
 
 Real run on Beckhoff's `tc2_standard.compiled-library` (list shortened here):
@@ -70,7 +72,15 @@ To see how a block is declared, with its methods and properties (several names: 
 node library.mjs --show FB_Example MyLib.library
 ```
 
-Upper and lower case do not matter, and you can give several files. Only declarations are printed, not the code behind them. A base type (`EXTENDS`) is not followed: show it by name, from the library that holds it.
+Upper and lower case do not matter, and you can give several files. Only declarations are printed, not the code behind them.
+
+What a block inherits (`EXTENDS`) is printed below it, base by base. The base often sits in another library, so give that file too:
+
+```
+node library.mjs --show FB_DigitalSensor SPT_Components.library SPT_Base_Types.library
+```
+
+A base that is in none of the given files is named, with a note that its members are missing.
 
 To search PLC sources, let `--pattern` print the bare pattern (the one inside the JSON has doubled backslashes):
 
@@ -99,10 +109,11 @@ API:
 
 ```js
 import { readFileSync } from 'node:fs';
-import { readLibrary, readDeclarations, usagePattern, isLibraryLine } from './library.mjs';
+import { readLibrary, readDeclarations, baseTypes, usagePattern, isLibraryLine } from './library.mjs';
 
 const lib = readLibrary(readFileSync('MyLib.library')); // { namespace, types, other, compiled }; throws if unreadable
-readDeclarations(readFileSync('MyLib.library'));        // [{ name, text, members: [{ name, text, access? }] }]; throws on a compiled library
+readDeclarations(readFileSync('MyLib.library'));        // [{ name, text, members: [{ name, text, access? }] }], own members only; throws on a compiled library
+baseTypes('FUNCTION_BLOCK FB_A EXTENDS MyLib.FB_B');   // ['MyLib.FB_B']
 usagePattern(lib);                                      // POSIX ERE for grep -E, or null
 isLibraryLine(lib, 'fbA : MyLib.FB_Example;');          // true
 ```
@@ -114,7 +125,8 @@ Put this in your project's `CLAUDE.md` or `AGENTS.md`, with the path to your cop
 ```
 Before you write code against a block from a PLC library, look up its declaration. Do not guess inputs.
 List the names in a library:  node tools/library.mjs "path/to/Some.library"
-Show one of them:             node tools/library.mjs --show FB_Name "path/to/Some.library"
+Show one of them:             node tools/library.mjs --show FB_Name "path/to/Some.library" "path/to/Other.library"
+Give all library files of the project: inherited members often come from another library.
 ```
 
 We had Claude (Sonnet) write a small program against three blocks of the SPT libraries, once with version 0.1.5 and once with `--show`. Both versions led to existing members only; without `--show` Claude took the archive apart itself. With it the three runs took 132 instead of 202 seconds and cost $0.69 instead of $1.25. One run each, and nothing was compiled in TwinCAT.
@@ -144,6 +156,7 @@ The test builds a synthetic archive in memory; no real library file is shipped.
 - The search works line by line and does not parse the code: a name inside a comment or a string can be marked, and a declaration split over two lines (`ARRAY [..] OF` / `Type`) is missed.
 - If your own project defines a function or type with the same name as one in the library, its lines are marked too.
 - `--show` needs an open `.library`. Beckhoff's own libraries (`Tc2_...`, `Tc3_...`) are compiled and hold no declaration text; use Beckhoff's documentation for those.
+- Inherited members are looked up by name in the files you give. If you give several versions of one library, the first one is used and a note says that the others differ.
 - Variable lists of a `.library` are found only with the namespace in front.
 - A library name that is not an identifier is spelled the way TwinCAT projects spell it: `SPT Motion Control` becomes `SPT_Motion_Control`, `tc-tools` becomes `tc_tools`. If that gives no identifier either, `namespace` is `null` and only the names are searched.
 - A project can give a library another namespace in its `.plcproj`. The reader sees only the library file, so that name is not searched.

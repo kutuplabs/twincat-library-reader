@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateRawSync } from 'node:zlib';
-import { readLibrary, readDeclarations, usagePattern, isLibraryLine } from './library.mjs';
+import { readLibrary, readDeclarations, usagePattern, isLibraryLine, baseTypes } from './library.mjs';
 
 // Smallest possible zip: deflated entries + central directory + EOCD.
 const zip = (entries) => {
@@ -191,4 +191,28 @@ test('CLI: --show prints a declaration, names what it cannot find, and refuses a
   const shut = run('--show', 'FB_Closed', closed);
   assert.equal(shut.status, 1); assert.equal(shut.stdout, ''); assert.match(shut.stderr, /compiled library/);
   for (const bad of [['--show'], ['--show', open], ['--show', 'FB_Axis'], ['--pattern', '--show', 'FB_Axis', open]]) assert.equal(run(...bad).status, 2, bad.join(' '));
+});
+
+test('baseTypes: the names after EXTENDS, not those in comments; the built-in interface is left out', () => {
+  assert.deepEqual(baseTypes('// FUNCTION_BLOCK FB_X EXTENDS FB_Old\nFUNCTION_BLOCK PUBLIC ABSTRACT FB_A EXTENDS Base_Lib.FB_B IMPLEMENTS I_C, I_D\nVAR'), ['Base_Lib.FB_B']);
+  assert.deepEqual(baseTypes("{attribute 'x'}\nINTERFACE I_A EXTENDS I_B, __SYSTEM.IQueryInterface , I_C"), ['I_B', 'I_C']);
+  assert.deepEqual(baseTypes('TYPE ST_A EXTENDS ST_B :\nSTRUCT'), ['ST_B']);
+  assert.deepEqual(baseTypes('FUNCTION_BLOCK FB_A (* EXTENDS FB_B *)\nVAR\n\tx : INT; // what EXTENDS FB_C does\nEND_VAR'), []);
+});
+
+test('CLI: --show follows EXTENDS into the other given files, and says so when a base is missing', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lib-base-')), cli = fileURLToPath(new URL('./library.mjs', import.meta.url));
+  const base = join(dir, 'base.library'), mid = join(dir, 'mid.library');
+  writeFileSync(base, openLibrary());
+  const zero = '0'.repeat(8), block = (id, name, text, all) => { const i = all.push(id, name, text, `${id}_Decl_LineIds`) - 4; return { [`${id}.meta`]: Buffer.from([...Array(20).fill(0), 99, 99, i, 0, i + 1]), [`${id}.object`]: Buffer.from([...Array(20).fill(0), i + 2, i + 3]) }; };
+  const all = [zero], files = { ...block('a', 'FB_Mid', 'FUNCTION_BLOCK FB_Mid EXTENDS MyLib.FB_Axis', all), ...block('b', 'FB_Top', 'FUNCTION_BLOCK FB_Top EXTENDS FB_Mid', all) };
+  writeFileSync(mid, zip({ [STRINGS]: table(all), ...files }));
+  const run = (...a) => spawnSync(process.execPath, [cli, '--show', ...a], { encoding: 'utf8' });
+  const both = run('FB_Top,FB_Mid', mid, base);
+  assert.equal(both.status, 0, both.stderr);
+  assert.match(both.stdout, /FB_Top EXTENDS FB_Mid\n\n\/\/ FB_Top inherits from FB_Mid in [\s\S]*\/\/ FB_Mid inherits from MyLib\.FB_Axis in [\s\S]*METHOD MoveTo : BOOL/);
+  assert.equal(both.stdout.split('METHOD MoveTo').length, 2);
+  const alone = run('FB_Top', mid);
+  assert.equal(alone.status, 0);
+  assert.match(alone.stdout, /FB_Mid inherits from MyLib\.FB_Axis: not in the given files/);
 });

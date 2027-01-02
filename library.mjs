@@ -122,6 +122,14 @@ export const readDeclarations = (buf) => {
   return out.map(({ name, text, members }) => ({ name, text, members: members.map((m) => ({ name: m.name, text: m.text, ...(m.access && { access: m.access }) })) }));
 };
 
+// The names after EXTENDS in a declaration: one for a block or structure, maybe several for an interface.
+// `__SYSTEM.IQueryInterface` is built into the runtime and is left out.
+export const baseTypes = (text) => {
+  const code = text.replace(/\(\*[\s\S]*?\*\)|\/\/[^\n]*|\{[^}]*\}/g, ' ');
+  const list = code.match(/^\s*(?:FUNCTION_BLOCK|INTERFACE|TYPE)\b[^:;]*?\sEXTENDS\s+([A-Za-z_][\w.]*(?:\s*,\s*[A-Za-z_][\w.]*)*)/i)?.[1];
+  return (list ?? '').split(',').map((n) => n.trim()).filter((n) => n && !/^__SYSTEM\./i.test(n));
+};
+
 // TwinCAT writes a library called "SPT Motion Control", "tc-tools" or "[My Lib]" as SPT_Motion_Control, tc_tools and My_Lib in code.
 const asNamespace = (s) => (s ?? '').replace(/^\W+|\W+$/g, '').replace(/\W/g, '_');
 
@@ -171,26 +179,54 @@ export const isLibraryLine = (lib, line) => {
 if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   const args = process.argv.slice(2), at = args.indexOf('--show'), show = at < 0 ? null : (args.splice(at, 2)[1] ?? '').split(',').map((n) => n.trim()).filter(Boolean);
   const files = args.filter((a) => !a.startsWith('-')), bare = args.includes('--pattern');
-  const usage = 'usage: node library.mjs [--pattern | --show <name[,name]>] <file.library> [more files]\n  --pattern  print only the grep pattern, one line per file\n  --show     print the declaration of a block, function or type, with its methods and properties\n  also: --help, --version';
+  const usage = 'usage: node library.mjs [--pattern | --show <name[,name]>] <file.library> [more files]\n  --pattern  print only the grep pattern, one line per file\n  --show     print the declaration of a block, function or type, with its methods and properties, also the inherited ones\n  also: --help, --version';
   if (args.includes('--help') || args.includes('-h')) { console.log(usage); process.exit(0); }
   if (args.includes('--version') || args.includes('-v')) { console.log(JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version); process.exit(0); }
   const unknown = args.find((a) => a.startsWith('-') && a !== '--pattern');
   if (unknown || !files.length || (show && (bare || !show.length || show.some((n) => !IDENT.test(n))))) { console.error(`${unknown ? `unknown option: ${unknown}\n` : ''}${usage}`); process.exit(2); }
   if (show) {
-    const left = new Map(show.map((n) => [n.toLowerCase(), n])), seen = new Set(), same = (n, k) => n?.toLowerCase() === k;
+    const left = new Map(show.map((n) => [n.toLowerCase(), n])), seen = new Set(), same = (n, k) => n?.toLowerCase() === k?.toLowerCase();
+    const libs = [];
     for (const file of files) {
       try {
-        const buf = readFileSync(file), lib = readLibrary(buf), list = lib.compiled ? [] : readDeclarations(buf);
-        for (const k of show.map((n) => n.toLowerCase())) {
-          if (lib.compiled && lib.types.some((n) => same(n, k))) console.error(`${left.get(k) ?? k}: ${file} is a compiled library, it holds the name but no declaration text`);
-          for (const d of list.filter((x) => same(x.name, k))) {
-            left.delete(k);
-            const text = [d.text, ...d.members.map((m) => (m.access ? `${m.text.trimEnd()} // ${m.access}` : m.text))].map((t) => t.replace(/\r/g, '').trim()).join('\n\n');
-            if (!seen.has(text)) console.log(`${seen.size ? '\n' : ''}// ${lib.namespace ?? '?'}.${d.name} in ${file}\n${text}`);
-            seen.add(text);
-          }
-        }
+        const buf = readFileSync(file), lib = readLibrary(buf);
+        libs.push({ file, lib, list: lib.compiled ? [] : readDeclarations(buf) });
       } catch (e) { console.error(`${file}: ${e.message}`); process.exitCode = 1; }
+    }
+    const say = (s) => { console.log(`${seen.size ? '\n' : ''}${s}`); };
+    const textOf = (d) => [d.text, ...d.members.map((m) => (m.access ? `${m.text.trimEnd()} // ${m.access}` : m.text))].map((t) => t.replace(/\r/g, '').trim()).join('\n\n');
+    // Prints what `d` inherits, base by base. A base is looked up in its own library first, then in the other given files.
+    const inherited = (d, from, done = new Set([d])) => {
+      for (const full of baseTypes(d.text)) {
+        const [name, space] = full.split('.').reverse(), near = [from, ...libs.filter((l) => l !== from)].filter((l) => !space || same(l.lib.namespace, space));
+        const hits = near.flatMap((l) => l.list.filter((x) => same(x.name, name)).map((x) => ({ l, x, text: textOf(x) })));
+        const hit = hits[0], title = `// ${d.name} inherits from ${full}`;
+        if (!hit) {
+          const shut = near.find((l) => l.lib.compiled && l.lib.types.some((n) => same(n, name)));
+          say(`${title}: ${shut ? `${shut.file} is a compiled library, so these members are not listed` : 'not in the given files, so these members are not listed; add the library that holds it'}`);
+          continue;
+        }
+        if (done.has(hit.x)) continue;
+        done.add(hit.x);
+        const others = hit.l === from ? 0 : new Set(hits.filter((h) => h.l !== from).map((h) => h.text)).size - 1;
+        if (seen.has(hit.text)) say(`${title}, shown above`);
+        else say(`${title} in ${hit.l.file}${others ? ` (${others} more given file${others > 1 ? 's declare' : ' declares'} it differently, check the version)` : ''}\n${hit.text}`);
+        seen.add(hit.text);
+        inherited(hit.x, hit.l, done);
+      }
+    };
+    for (const from of libs) {
+      for (const k of show.map((n) => n.toLowerCase())) {
+        if (from.lib.compiled && from.lib.types.some((n) => same(n, k))) console.error(`${left.get(k) ?? k}: ${from.file} is a compiled library, it holds the name but no declaration text`);
+        for (const d of from.list.filter((x) => same(x.name, k))) {
+          left.delete(k);
+          const text = textOf(d);
+          if (seen.has(text)) continue;
+          say(`// ${from.lib.namespace ?? '?'}.${d.name} in ${from.file}\n${text}`);
+          seen.add(text);
+          inherited(d, from);
+        }
+      }
     }
     for (const n of left.values()) { console.error(`${n}: no declaration found in the given files`); process.exitCode = 1; }
   }

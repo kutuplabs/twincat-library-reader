@@ -1,6 +1,6 @@
 {
   "name": "twincat-library-reader",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Read TwinCAT/CODESYS .library and .compiled-library files without the IDE: names, declarations with inputs and methods, and where a project uses them",
   "type": "module",
   "license": "MIT",
