@@ -53,7 +53,10 @@ const property = (z, strings, name) => {
   if (xml) return xml.match(new RegExp(`<${name}>([^<]+)<`))?.[1];
   const rec = z.get(PROJECT_INFO), index = [...strings].find(([, s]) => s === name)?.[0];
   if (!rec || index === undefined) return undefined;
-  const key = Buffer.from([...varint(index), 0x0e]), at = rec.indexOf(key, 16);
+  // The record opens with its type and the number of properties; those bytes can look like a name index, so skip them.
+  let start = 20;
+  for (let i = 0; i < 3; i++) { while (rec[start] > 127) start++; start++; }
+  const key = Buffer.from([...varint(index), 0x0e]), at = rec.indexOf(key, start);
   return at < 0 ? undefined : strings.get(varints(rec, at + key.length)());
 };
 
@@ -69,6 +72,9 @@ const objectNames = (z, strings) => {
   return out;
 };
 
+// TwinCAT writes a library called "SPT Motion Control", "tc-tools" or "[My Lib]" as SPT_Motion_Control, tc_tools and My_Lib in code.
+const asNamespace = (s) => (s ?? '').replace(/^\W+|\W+$/g, '').replace(/\W/g, '_');
+
 // -> { namespace, types, other, compiled }. `types` are the function blocks and `other` the functions, programs,
 // interfaces and data types. In a compiled file `types` are all top-level names and `other` is empty, because
 // which of them are function blocks is not stored in readable form.
@@ -82,7 +88,7 @@ export const readLibrary = (buf) => {
   const unique = (a) => [...new Set(a.filter((n) => IDENT.test(n ?? '')))], types = unique(names);
   const other = compiled ? [] : unique([...strings.values()].map((s) => { const m = s.match(OTHER); return m?.[1] ?? m?.[2]; })).filter((n) => !types.includes(n) && !/^block$/i.test(n));
   return {
-    namespace: ['DefaultNamespace', 'Placeholder', 'Title'].map((n) => property(z, strings, n)).find((n) => IDENT.test(n ?? '')) ?? null,
+    namespace: ['DefaultNamespace', 'Title', 'Placeholder'].map((n) => asNamespace(property(z, strings, n))).find((n) => IDENT.test(n)) ?? null,
     types,
     other,
     compiled,

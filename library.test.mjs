@@ -68,12 +68,27 @@ test('a declaration may start with pragmas, comments and modifiers', () => {
   assert.deepEqual(readLibrary(zip({ [STRINGS]: table(decls) })).types, ['FB_A', 'FB_B', 'FB_C']);
 });
 
-test('namespace: binary project record, and DefaultNamespace wins over Placeholder and Title', () => {
+test('namespace: binary project record, and DefaultNamespace wins over Title and Placeholder', () => {
   const strings = table(['Title', 'My Library', 'DefaultNamespace', 'MyNs']);
-  assert.equal(readLibrary(zip({ [STRINGS]: strings, [INFO]: bytes(0, 0x0e, 1, 2, 0x0e, 3) })).namespace, 'MyNs');
+  assert.equal(readLibrary(zip({ [STRINGS]: strings, [INFO]: bytes(15, 2, 2, 0, 0x0e, 1, 2, 0x0e, 3) })).namespace, 'MyNs');
   const xml = '<Title>T</Title><DefaultNamespace>Real</DefaultNamespace><Placeholder>Other</Placeholder>';
   assert.equal(readLibrary(zip({ [STRINGS]: strings, 'projectinformations.auxiliary': xml })).namespace, 'Real');
-  assert.equal(readLibrary(zip({ [STRINGS]: strings, 'projectinformations.auxiliary': '<Placeholder>Two Words</Placeholder>' })).namespace, null);
+  const visu = '<Placeholder>System_VisuElems</Placeholder><Title>VisuElems</Title>';
+  assert.equal(readLibrary(zip({ [STRINGS]: strings, 'projectinformations.auxiliary': visu })).namespace, 'VisuElems');
+});
+
+test('namespace: a library name with spaces, dashes, dots or brackets is spelled the way code spells it', () => {
+  for (const [title, ns] of [['SPT Motion Control', 'SPT_Motion_Control'], ['tc-tools', 'tc_tools'], ['ZigaLibs.Core', 'ZigaLibs_Core'], ['[Motion Library]', 'Motion_Library'], ['2 Axes', null], ['---', null]]) {
+    const lib = readLibrary(zip({ [STRINGS]: table(['FUNCTION_BLOCK FB_A']), 'projectinformations.auxiliary': `<Title>${title}</Title>` }));
+    assert.equal(lib.namespace, ns, title);
+    if (ns) assert.equal(isLibraryLine(lib, `x : ${ns}.E_Mode;`), true, title);
+  }
+});
+
+test('namespace: the count in front of the project properties is not taken for a property name', () => {
+  // DefaultNamespace is string 3, and the record also holds 3 properties.
+  const strings = table(['', 'DocFormat', 'plain', 'DefaultNamespace', 'CmpErrors']);
+  assert.equal(readLibrary(zip({ [STRINGS]: strings, [INFO]: bytes(15, 2, 3, 0x0e, 1, 0x0e, 2, 3, 0x0e, 4) })).namespace, 'CmpErrors');
 });
 
 test('compiled library: top-level names from .meta records, without folders and methods', () => {

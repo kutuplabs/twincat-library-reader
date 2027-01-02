@@ -96,7 +96,8 @@ The test builds a synthetic archive in memory; no real library file is shipped.
 - The search works line by line and does not parse the code: a name inside a comment or a string can be marked, and a declaration split over two lines (`ARRAY [..] OF` / `Type`) is missed.
 - If your own project defines a function or type with the same name as one in the library, its lines are marked too.
 - Variable lists of a `.library` are found only with the namespace in front.
-- If the library has no valid identifier as its namespace, `namespace` is `null` and only the names are searched.
+- A library name that is not an identifier is spelled the way TwinCAT projects spell it: `SPT Motion Control` becomes `SPT_Motion_Control`, `tc-tools` becomes `tc_tools`. If that gives no identifier either, `namespace` is `null` and only the names are searched.
+- A project can give a library another namespace in its `.plcproj`. The reader sees only the library file, so that name is not searched.
 - Zip support is minimal: stored and deflate entries, no zip64, no encryption.
 - Namespace and type names are inserted into the regular expression unescaped (they are IEC identifiers in practice).
 - Not affiliated with Beckhoff or the CODESYS Group.
