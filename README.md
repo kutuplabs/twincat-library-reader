@@ -41,20 +41,28 @@ To use it from code: `npm install twincat-library-reader`. It is one file, so co
 npx twincat-library-reader MyLib.library
 ```
 
-To search PLC sources, let `--pattern` print the bare pattern (the one inside the JSON has doubled backslashes). In Git Bash, Linux or macOS:
+To search PLC sources, let `--pattern` print the bare pattern (the one inside the JSON has doubled backslashes):
 
 ```
-git grep -niE "$(npx twincat-library-reader --pattern MyLib.library)"
+npx twincat-library-reader --pattern MyLib.library | git grep -niE -f -
+```
+
+The same line works in PowerShell. Keep the pipe: with `git grep "$(...)"` a library that cannot be read leaves an empty pattern, and that marks every line of your project.
+
+For all libraries of a project at once, give all the files. In Git Bash, Linux or macOS:
+
+```
+find . -name '*library*' -path '*_Libraries*' -type f -exec npx twincat-library-reader --pattern {} + | git grep -niE -f -
 ```
 
 In PowerShell:
 
 ```
-$p = npx twincat-library-reader --pattern MyLib.library
-git grep -niE $p
+$libs = (Get-ChildItem . -Recurse -File -Filter *library* | Where-Object FullName -like '*_Libraries*').FullName
+npx twincat-library-reader --pattern $libs | git grep -niE -f -
 ```
 
-If the file cannot be read, it prints the reason and exits with code 1.
+Without `--pattern`, several files give a JSON list with a `file` field. A file that cannot be read is named with the reason, the others are still printed, and the exit code is 1.
 
 API:
 
