@@ -110,14 +110,25 @@ export const isLibraryLine = (lib, line) => {
   return p !== null && new RegExp(p.replaceAll('[:alnum:]', 'A-Za-z0-9').replaceAll('[:space:]', '\\s'), 'i').test(line);
 };
 
-// CLI: node library.mjs [--pattern] <file.library>
+// CLI: node library.mjs [--pattern] <file.library> [more files]
 // realpath: npm installs a local folder as a link, so argv[1] and import.meta.url can name the same file differently.
 if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
-  const args = process.argv.slice(2), file = args.find((a) => a !== '--pattern');
-  if (!file) { console.error('usage: node library.mjs [--pattern] <file.library>'); process.exit(2); }
-  try {
-    const lib = readLibrary(readFileSync(file)), pattern = usagePattern(lib);
-    if (!pattern) throw new Error('no namespace and no names found');
-    console.log(args.includes('--pattern') ? pattern : JSON.stringify({ ...lib, pattern }, null, 2));
-  } catch (e) { console.error(`${file}: ${e.message}`); process.exitCode = 1; }
+  const args = process.argv.slice(2), files = args.filter((a) => !a.startsWith('-')), bare = args.includes('--pattern');
+  const usage = 'usage: node library.mjs [--pattern] <file.library> [more files]\n  --pattern  print only the grep pattern, one line per file\n  also: --help, --version';
+  if (args.includes('--help') || args.includes('-h')) { console.log(usage); process.exit(0); }
+  if (args.includes('--version') || args.includes('-v')) { console.log(JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version); process.exit(0); }
+  const unknown = args.find((a) => a.startsWith('-') && a !== '--pattern');
+  if (unknown || !files.length) { console.error(`${unknown ? `unknown option: ${unknown}\n` : ''}${usage}`); process.exit(2); }
+  // One unreadable file must not hide the others: it is named, the rest is printed, the exit code is 1.
+  const found = [];
+  for (const file of files) {
+    try {
+      const lib = readLibrary(readFileSync(file)), pattern = usagePattern(lib);
+      if (!pattern) throw new Error('no namespace and no names found');
+      found.push({ file, ...lib, pattern });
+    } catch (e) { console.error(`${file}: ${e.message}`); process.exitCode = 1; }
+  }
+  if (bare) { if (found.length) console.log([...new Set(found.map((f) => f.pattern))].join('\n')); }
+  else if (files.length > 1) console.log(JSON.stringify(found, null, 2));
+  else if (found.length) console.log(JSON.stringify({ ...found[0], file: undefined }, null, 2));
 }

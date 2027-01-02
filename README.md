@@ -39,20 +39,28 @@ git clone https://github.com/kutuplabs/twincat-library-reader
 node library.mjs MyLib.library
 ```
 
-To search PLC sources, let `--pattern` print the bare pattern (the one inside the JSON has doubled backslashes). In Git Bash, Linux or macOS:
+To search PLC sources, let `--pattern` print the bare pattern (the one inside the JSON has doubled backslashes):
 
 ```
-git grep -niE "$(node library.mjs --pattern MyLib.library)"
+node library.mjs --pattern MyLib.library | git grep -niE -f -
+```
+
+The same line works in PowerShell. Keep the pipe: with `git grep "$(...)"` a library that cannot be read leaves an empty pattern, and that marks every line of your project.
+
+For all libraries of a project at once, give all the files. In Git Bash, Linux or macOS:
+
+```
+find . -name '*library*' -path '*_Libraries*' -type f -exec node library.mjs --pattern {} + | git grep -niE -f -
 ```
 
 In PowerShell:
 
 ```
-$p = node library.mjs --pattern MyLib.library
-git grep -niE $p
+$libs = (Get-ChildItem . -Recurse -File -Filter *library* | Where-Object FullName -like '*_Libraries*').FullName
+node library.mjs --pattern $libs | git grep -niE -f -
 ```
 
-If the file cannot be read, it prints the reason and exits with code 1.
+Without `--pattern`, several files give a JSON list with a `file` field. A file that cannot be read is named with the reason, the others are still printed, and the exit code is 1.
 
 API:
 

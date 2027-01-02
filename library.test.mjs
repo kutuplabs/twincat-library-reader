@@ -105,3 +105,24 @@ test('CLI runs through a linked folder', () => {
   symlinkSync(fileURLToPath(new URL('.', import.meta.url)), join(dir, 'pkg'), 'junction');
   assert.match(spawnSync(process.execPath, [join(dir, 'pkg', 'library.mjs'), lib], { encoding: 'utf8' }).stdout, /FB_A/);
 });
+
+test('CLI: several files are all read, an unreadable one is named and does not hide the others', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'several ')), file = (n, body) => { const f = join(dir, n); writeFileSync(f, body); return f; };
+  const a = file('a.library', zip({ [STRINGS]: table(['FUNCTION_BLOCK FB_A']) })), b = file('b.library', zip({ [STRINGS]: table(['FUNCTION_BLOCK FB_B']) })), bad = file('bad.library', 'nope');
+  const run = (...args) => spawnSync(process.execPath, [fileURLToPath(new URL('./library.mjs', import.meta.url)), ...args], { encoding: 'utf8' });
+  const two = run('--pattern', a, b, a);
+  assert.equal(two.status, 0);
+  assert.deepEqual(two.stdout.trim().split('\n'), ['FB_A', 'FB_B'].map((t) => usagePattern({ namespace: null, types: [t] })));
+  const mixed = run(bad, a, b);
+  assert.equal(mixed.status, 1); assert.match(mixed.stderr, /bad\.library: not a/);
+  assert.deepEqual(JSON.parse(mixed.stdout).map((x) => x.types[0]), ['FB_A', 'FB_B']);
+  assert.equal(JSON.parse(run(a).stdout).file, undefined);
+  assert.equal(run('--pattern', bad).stdout, '');
+});
+
+test('CLI: help and version answer, a mistyped option is refused', () => {
+  const run = (...args) => spawnSync(process.execPath, [fileURLToPath(new URL('./library.mjs', import.meta.url)), ...args], { encoding: 'utf8' });
+  for (const a of ['--help', '-h']) { assert.equal(run(a).status, 0); assert.match(run(a).stdout, /^usage:/); }
+  assert.match(run('--version').stdout, /^\d+\.\d+\.\d+\n$/);
+  for (const a of [[], ['--patern', 'a.library']]) { assert.equal(run(...a).status, 2); assert.match(run(...a).stderr, /usage:/); }
+});
