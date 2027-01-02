@@ -1,7 +1,7 @@
 {
   "name": "twincat-library-reader",
-  "version": "0.1.5",
-  "description": "Read the namespace and function block names out of a TwinCAT/CODESYS .library or .compiled-library file, with no dependencies",
+  "version": "0.2.0",
+  "description": "Read TwinCAT/CODESYS .library and .compiled-library files without the IDE: names, declarations with inputs and methods, and where a project uses them",
   "type": "module",
   "license": "MIT",
   "main": "library.mjs",

@@ -1,5 +1,5 @@
 // Reads the namespace and type names of a TwinCAT/CODESYS library (.library, .compiled-library = zip)
-// whose source you do not have, and builds a grep pattern that finds where PLC code uses it.
+// whose source you do not have, shows the declarations of an open .library, and builds a grep pattern that finds where PLC code uses it.
 import { inflateRawSync } from 'node:zlib';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -25,6 +25,8 @@ const varints = (b, p = 0) => {
   const next = () => { let r = 0, s = 0, x; do { x = b[p++] ?? 0; r |= (x & 127) << s; s += 7; } while (x >= 128); return r; };
   next.text = () => { const l = next(), t = b.toString('utf8', p, p + l); p += l; return t; };
   next.more = () => p < b.length;
+  next.at = () => p;
+  next.skip = (n) => { p += n; };
   return next;
 };
 const varint = (n) => { const o = []; do { o.push((n & 127) | (n > 127 ? 128 : 0)); n >>>= 7; } while (n); return o; };
@@ -72,6 +74,54 @@ const objectNames = (z, strings) => {
   return out;
 };
 
+// The text of an open library sits in its objects. Newer files store it line by line: varint line count, 0x0f, then per
+// line a tag, a 64-bit line id, a zero byte and the index of the line in the string table. Older files store it as one
+// string, followed by the index of a string that ends in `_Decl_LineIds` (or `_Impl_LineIds` for the code).
+const textBlocks = (b, strings) => {
+  const out = [];
+  for (let p = 20; p < b.length;) {
+    const next = varints(b, p), first = next(), step = next.at();
+    if (strings.get(varints(b, step)())?.endsWith('_Decl_LineIds') && strings.has(first)) { out.push(strings.get(first)); p = step; continue; }
+    const lines = [];
+    if (first > 0 && first * 11 <= b.length && next() === 15) {
+      for (let tag; lines.length < first;) {
+        const t = next(), at = next.at();
+        if ((tag ?? t) !== t || at + 9 >= b.length || b.readUInt32LE(at + 4) || b[at + 8]) break;
+        next.skip(9);
+        const line = strings.get(next());
+        if (line === undefined) break;
+        tag = t; lines.push(line);
+      }
+    }
+    if (first > 0 && lines.length === first) { out.push(lines.join('\n')); p = next.at(); } else p++;
+  }
+  return out;
+};
+
+const DECLARES = new RegExp(`${LEAD}(?:(?:FUNCTION_BLOCK|FUNCTION|PROGRAM|INTERFACE|TYPE|METHOD|PROPERTY)\\s+[A-Za-z_]|VAR_GLOBAL\\b)`, 'i');
+// The declarations of an open .library, as written: [{ name, text, members: [{ name, text, access }] }].
+// `members` are methods and properties; `access` is 'Get', 'Set' or 'Get, Set' for a property.
+// A compiled library holds no declaration text, so it is an error there.
+export const readDeclarations = (buf) => {
+  const { compiled } = readLibrary(buf);
+  if (compiled) throw new Error('a compiled library holds no declaration text, only names');
+  const z = readZip(buf), strings = stringTable(z.get(STRINGS)), objects = new Map();
+  for (const [file, b] of z) {
+    if (!file.endsWith('.meta')) continue;
+    const v = Array.from({ length: 5 }, varints(b, 20)), body = z.get(`${file.slice(0, -5)}.object`);
+    objects.set(strings.get(v[2]), { parent: strings.get(v[3]), name: strings.get(v[4]), text: body && textBlocks(body, strings).findLast((t) => DECLARES.test(t)), members: [] });
+  }
+  const out = [];
+  for (const o of objects.values()) {
+    // Methods can sit in folders, so climb to the nearest object that has a declaration of its own.
+    let up = objects.get(o.parent);
+    for (let i = 0; up && !up.text && i < 32; i++) up = objects.get(up.parent);
+    if (!o.text) { if (up && objects.get(o.parent) === up && /^(Get|Set)$/i.test(o.name ?? '')) up.access = [up.access, o.name].filter(Boolean).sort().join(', '); } else if (up) up.members.push(o);
+    else out.push(o);
+  }
+  return out.map(({ name, text, members }) => ({ name, text, members: members.map((m) => ({ name: m.name, text: m.text, ...(m.access && { access: m.access }) })) }));
+};
+
 // TwinCAT writes a library called "SPT Motion Control", "tc-tools" or "[My Lib]" as SPT_Motion_Control, tc_tools and My_Lib in code.
 const asNamespace = (s) => (s ?? '').replace(/^\W+|\W+$/g, '').replace(/\W/g, '_');
 
@@ -116,18 +166,37 @@ export const isLibraryLine = (lib, line) => {
   return p !== null && new RegExp(p.replaceAll('[:alnum:]', 'A-Za-z0-9').replaceAll('[:space:]', '\\s'), 'i').test(line);
 };
 
-// CLI: node library.mjs [--pattern] <file.library> [more files]
+// CLI: node library.mjs [--pattern | --show <name[,name]>] <file.library> [more files]
 // realpath: npm installs a local folder as a link, so argv[1] and import.meta.url can name the same file differently.
 if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
-  const args = process.argv.slice(2), files = args.filter((a) => !a.startsWith('-')), bare = args.includes('--pattern');
-  const usage = 'usage: node library.mjs [--pattern] <file.library> [more files]\n  --pattern  print only the grep pattern, one line per file\n  also: --help, --version';
+  const args = process.argv.slice(2), at = args.indexOf('--show'), show = at < 0 ? null : (args.splice(at, 2)[1] ?? '').split(',').map((n) => n.trim()).filter(Boolean);
+  const files = args.filter((a) => !a.startsWith('-')), bare = args.includes('--pattern');
+  const usage = 'usage: node library.mjs [--pattern | --show <name[,name]>] <file.library> [more files]\n  --pattern  print only the grep pattern, one line per file\n  --show     print the declaration of a block, function or type, with its methods and properties\n  also: --help, --version';
   if (args.includes('--help') || args.includes('-h')) { console.log(usage); process.exit(0); }
   if (args.includes('--version') || args.includes('-v')) { console.log(JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version); process.exit(0); }
   const unknown = args.find((a) => a.startsWith('-') && a !== '--pattern');
-  if (unknown || !files.length) { console.error(`${unknown ? `unknown option: ${unknown}\n` : ''}${usage}`); process.exit(2); }
+  if (unknown || !files.length || (show && (bare || !show.length || show.some((n) => !IDENT.test(n))))) { console.error(`${unknown ? `unknown option: ${unknown}\n` : ''}${usage}`); process.exit(2); }
+  if (show) {
+    const left = new Map(show.map((n) => [n.toLowerCase(), n])), seen = new Set(), same = (n, k) => n?.toLowerCase() === k;
+    for (const file of files) {
+      try {
+        const buf = readFileSync(file), lib = readLibrary(buf), list = lib.compiled ? [] : readDeclarations(buf);
+        for (const k of show.map((n) => n.toLowerCase())) {
+          if (lib.compiled && lib.types.some((n) => same(n, k))) console.error(`${left.get(k) ?? k}: ${file} is a compiled library, it holds the name but no declaration text`);
+          for (const d of list.filter((x) => same(x.name, k))) {
+            left.delete(k);
+            const text = [d.text, ...d.members.map((m) => (m.access ? `${m.text.trimEnd()} // ${m.access}` : m.text))].map((t) => t.replace(/\r/g, '').trim()).join('\n\n');
+            if (!seen.has(text)) console.log(`${seen.size ? '\n' : ''}// ${lib.namespace ?? '?'}.${d.name} in ${file}\n${text}`);
+            seen.add(text);
+          }
+        }
+      } catch (e) { console.error(`${file}: ${e.message}`); process.exitCode = 1; }
+    }
+    for (const n of left.values()) { console.error(`${n}: no declaration found in the given files`); process.exitCode = 1; }
+  }
   // One unreadable file must not hide the others: it is named, the rest is printed, the exit code is 1.
   const found = [];
-  for (const file of files) {
+  for (const file of show ? [] : files) {
     try {
       const lib = readLibrary(readFileSync(file)), pattern = usagePattern(lib);
       if (!pattern) throw new Error('no namespace and no names found');
@@ -135,6 +204,6 @@ if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[
     } catch (e) { console.error(`${file}: ${e.message}`); process.exitCode = 1; }
   }
   if (bare) { if (found.length) console.log([...new Set(found.map((f) => f.pattern))].join('\n')); }
-  else if (files.length > 1) console.log(JSON.stringify(found, null, 2));
+  else if (!show && files.length > 1) console.log(JSON.stringify(found, null, 2));
   else if (found.length) console.log(JSON.stringify({ ...found[0], file: undefined }, null, 2));
 }

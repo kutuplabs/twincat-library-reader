@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateRawSync } from 'node:zlib';
-import { readLibrary, usagePattern, isLibraryLine } from './library.mjs';
+import { readLibrary, readDeclarations, usagePattern, isLibraryLine } from './library.mjs';
 
 // Smallest possible zip: deflated entries + central directory + EOCD.
 const zip = (entries) => {
@@ -140,4 +140,55 @@ test('CLI: help and version answer, a mistyped option is refused', () => {
   for (const a of ['--help', '-h']) { assert.equal(run(a).status, 0); assert.match(run(a).stdout, /^usage:/); }
   assert.match(run('--version').stdout, /^\d+\.\d+\.\d+\n$/);
   for (const a of [[], ['--patern', 'a.library']]) { assert.equal(run(...a).status, 2); assert.match(run(...a).stderr, /usage:/); }
+});
+
+// An open library with one block (a method in a folder, a read/write property), one function and a list of 130 lines.
+// `old` stores each text as one string, as older files do.
+const openLibrary = (old = false) => {
+  const strings = ['MyLib'], at = (s) => { const i = strings.indexOf(s); return i < 0 ? strings.push(s) - 1 : i; };
+  const vi = (n) => { const o = []; do { o.push((n & 127) | (n > 127 ? 128 : 0)); n >>>= 7; } while (n); return o; };
+  const entries = { 'projectinformations.auxiliary': '<Placeholder>MyLib</Placeholder>' }, none = '00000000-0000-0000-0000-000000000000';
+  for (let i = strings.length; i < 20; i++) strings.push(`filler ${i}`); // keeps the type codes 15 and 11 from naming a real string
+  let line = 0;
+  const text = (t, kind, id) => old ? [...vi(at(t)), ...vi(at(`${id}_${kind}_LineIds`))]
+    : [...vi(t.split('\n').length), 15, ...t.split('\n').flatMap((l) => { const n = Buffer.alloc(9); n.writeUInt32LE(++line, 0); return [11, ...n, ...vi(at(l))]; })];
+  const add = (id, parent, name, decl, code) => {
+    entries[`${id}.meta`] = Buffer.from([...Array(20).fill(0), 15, 10, ...vi(at(id)), ...vi(at(parent)), ...vi(at(name))]);
+    entries[`${id}.object`] = Buffer.from([...Array(20).fill(0), 15, 12, ...(code ? text(code, 'Impl', id) : []), 13, 12, ...(decl ? text(decl, 'Decl', id) : []), 1, 0]);
+  };
+  add('id-fb', none, 'FB_Axis', '// An axis\nFUNCTION_BLOCK FB_Axis\nVAR_INPUT\n\tEnable : BOOL;\nEND_VAR', 'Run();');
+  add('id-dir', 'id-fb', 'Moves');
+  add('id-m', 'id-dir', 'MoveTo', 'METHOD MoveTo : BOOL\nVAR_INPUT\n\tTarget : LREAL;\nEND_VAR', 'MoveTo := Target > 0;');
+  add('id-p', 'id-fb', 'Speed', 'PROPERTY Speed : LREAL');
+  add('id-get', 'id-p', 'Get', 'VAR\nEND_VAR', 'Speed := 1;');
+  add('id-set', 'id-p', 'Set', 'VAR\nEND_VAR');
+  add('id-f', none, 'F_Scale', 'FUNCTION F_Scale : LREAL');
+  add('id-g', none, 'Params', `VAR_GLOBAL CONSTANT\n${Array.from({ length: 128 }, (_, i) => `\tN${i} : INT := ${i};`).join('\n')}\nEND_VAR`);
+  entries[STRINGS] = Buffer.concat([Buffer.from(vi(strings.length)), ...strings.map((s, i) => Buffer.concat([Buffer.from([...vi(i), ...vi(Buffer.byteLength(s))]), Buffer.from(s)]))]);
+  return zip(entries);
+};
+
+test('readDeclarations: blocks with their methods and properties, in the line-by-line and the one-string layout', () => {
+  for (const old of [false, true]) {
+    const all = readDeclarations(openLibrary(old)), fb = all.find((d) => d.name === 'FB_Axis');
+    assert.deepEqual(all.map((d) => d.name), ['FB_Axis', 'F_Scale', 'Params'], `old=${old}`);
+    assert.equal(fb.text, '// An axis\nFUNCTION_BLOCK FB_Axis\nVAR_INPUT\n\tEnable : BOOL;\nEND_VAR');
+    assert.deepEqual(fb.members, [{ name: 'MoveTo', text: 'METHOD MoveTo : BOOL\nVAR_INPUT\n\tTarget : LREAL;\nEND_VAR' }, { name: 'Speed', text: 'PROPERTY Speed : LREAL', access: 'Get, Set' }]);
+    assert.equal(all[2].text.split('\n').length, 130);
+  }
+});
+
+test('CLI: --show prints a declaration, names what it cannot find, and refuses a missing name', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lib-show-')), open = join(dir, 'My Lib.library'), closed = join(dir, 'c.compiled-library'), cli = fileURLToPath(new URL('./library.mjs', import.meta.url));
+  writeFileSync(open, openLibrary());
+  writeFileSync(closed, zip({ '__languagemodel.auxiliary': 'x', [STRINGS]: table(['FB_Closed', '829a18f2-c514-4f6e-9634-1df173429203']), 'a.meta': Buffer.from([...Array(20).fill(0), 9, 9, 9, 9, 0, 1, 9, 9, 9]) }));
+  const run = (...a) => spawnSync(process.execPath, [cli, ...a], { encoding: 'utf8' });
+  const ok = run('--show', 'fb_axis', closed, open);
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.match(ok.stdout, /^\/\/ MyLib\.FB_Axis in .*\n\/\/ An axis\nFUNCTION_BLOCK FB_Axis\n[\s\S]*\n\nMETHOD MoveTo : BOOL\n[\s\S]*\n\nPROPERTY Speed : LREAL \/\/ Get, Set\n$/);
+  const some = run('--show', 'F_Scale,FB_Nope', open);
+  assert.equal(some.status, 1); assert.match(some.stdout, /FUNCTION F_Scale : LREAL/); assert.match(some.stderr, /FB_Nope: no declaration found/);
+  const shut = run('--show', 'FB_Closed', closed);
+  assert.equal(shut.status, 1); assert.equal(shut.stdout, ''); assert.match(shut.stderr, /compiled library/);
+  for (const bad of [['--show'], ['--show', open], ['--show', 'FB_Axis'], ['--pattern', '--show', 'FB_Axis', open]]) assert.equal(run(...bad).status, 2, bad.join(' '));
 });
